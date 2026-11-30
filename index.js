@@ -179,7 +179,7 @@ function init() {
 
     const settings = getSettingsStore();
     const initial = validatePanelDefinition(settings.panel);
-    let panel = initial.ok ? initial.panel : createDefaultPanel();
+    let panel = initial.ok ? initial.panel : validatePanelDefinition(createDefaultPanel()).panel;
     if (!initial.ok) {
         settings.panel = panel;
         try { ctx.saveSettingsDebounced?.(); } catch { /* ignore */ }
