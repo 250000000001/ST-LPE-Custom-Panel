@@ -1,0 +1,13 @@
+{
+    "name": "st-lpe-custom-panel",
+    "version": "0.1.0",
+    "private": true,
+    "type": "module",
+    "description": "Standalone SillyTavern companion for Lapis Philosophorum Engine: creator-defined panels, trackers, interactive elements, and safe web-linked portraits.",
+    "scripts": {
+        "test": "node --test test/*.test.mjs"
+    },
+    "engines": {
+        "node": ">=20"
+    }
+}

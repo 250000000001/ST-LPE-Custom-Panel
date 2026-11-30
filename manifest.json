@@ -1,0 +1,12 @@
+{
+    "display_name": "LPE Custom Panel",
+    "loading_order": 98,
+    "requires": [],
+    "optional": ["lapis_philosophorum_engine"],
+    "js": "index.js",
+    "css": "style.css",
+    "author": "local",
+    "version": "0.1.0",
+    "auto_update": false,
+    "homePage": "https://github.com/250000000001/ST-LPE-Custom-Panel"
+}

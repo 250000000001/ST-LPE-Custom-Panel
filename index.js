@@ -1,0 +1,305 @@
+import { createPanelStateStore } from './src/store.js';
+import { createPanelService } from './src/panelService.js';
+import { createRpgCharacterSheet } from './src/presets.js';
+import { createPanelUi } from './src/ui.js';
+import { createDefaultPanel, validatePanelDefinition } from './src/schema.js';
+
+const MODULE_NAME = 'lpe_custom_panel';
+const LOG_PREFIX = '[LPE-Custom-Panel]';
+const DISPLAY_TITLE = 'LPE Custom Panel';
+
+function getContextSafe() {
+    try {
+        return globalThis.SillyTavern?.getContext?.() || null;
+    } catch {
+        return null;
+    }
+}
+
+function getLpeSnapshot() {
+    const api = globalThis.__lpeApi;
+    if (!api || typeof api !== 'object') return { present: false, version: null, hasState: false, userName: '' };
+    let hasState = false;
+    let userName = '';
+    try { hasState = Boolean(api.hasState?.()); } catch { hasState = false; }
+    try { userName = String(api.getUserName?.() || ''); } catch { userName = ''; }
+    return { present: true, version: api.version ?? null, hasState, userName };
+}
+
+function toast(message, level = 'info') {
+    try {
+        const fn = globalThis.toastr?.[level] || globalThis.toastr?.info;
+        fn?.(message, DISPLAY_TITLE);
+    } catch {
+        // ignore
+    }
+}
+
+function createAdapter() {
+    return {
+        getMeta() {
+            const ctx = getContextSafe();
+            return ctx?.chatMetadata || {};
+        },
+        saveMeta() {
+            const ctx = getContextSafe();
+            try { ctx?.saveMetadata?.(); } catch { /* ignore */ }
+        },
+        getChat() {
+            const ctx = getContextSafe();
+            return Array.isArray(ctx?.chat) ? ctx.chat : [];
+        },
+        saveChat() {
+            const ctx = getContextSafe();
+            try { ctx?.saveChat?.(); } catch { /* ignore */ }
+        },
+        getChatKey() {
+            const ctx = getContextSafe();
+            return String(ctx?.chatId ?? ctx?.chatMetadata?.chat_id ?? 'default');
+        },
+    };
+}
+
+function getSettingsStore() {
+    const ctx = getContextSafe();
+    if (!ctx || !ctx.extensionSettings) return { panel: null };
+    if (!ctx.extensionSettings[MODULE_NAME]) ctx.extensionSettings[MODULE_NAME] = { panel: null };
+    return ctx.extensionSettings[MODULE_NAME];
+}
+
+function createSettingsBlock({ service, openPanel, refresh }) {
+    const anchor = document.querySelector('#extensions_settings') || document.querySelector('#extensions_settings2');
+    if (!anchor) return null;
+    const block = document.createElement('div');
+    block.className = 'lpe-custom-panel-settings';
+    const details = document.createElement('details');
+    details.className = 'lpe-custom-panel-settings__details';
+    const summary = document.createElement('summary');
+    summary.className = 'lpe-custom-panel-settings__summary';
+    const title = document.createElement('strong');
+    title.textContent = 'LPE Custom Panel';
+    summary.append(title);
+    const status = document.createElement('p');
+    status.className = 'lpe-custom-panel-settings__status';
+    const openButton = document.createElement('button');
+    openButton.type = 'button';
+    openButton.className = 'menu_button';
+    openButton.textContent = 'Open Custom Panel';
+    openButton.addEventListener('click', openPanel);
+    const resetConfig = document.createElement('button');
+    resetConfig.type = 'button';
+    resetConfig.className = 'menu_button';
+    resetConfig.textContent = 'Load Example Panel';
+    const validateButton = document.createElement('button');
+    validateButton.type = 'button';
+    validateButton.className = 'menu_button';
+    validateButton.textContent = 'Validate JSON';
+    const saveButton = document.createElement('button');
+    saveButton.type = 'button';
+    saveButton.className = 'menu_button';
+    saveButton.textContent = 'Save JSON';
+    const buttons = document.createElement('div');
+    buttons.className = 'lpe-custom-panel-settings__buttons';
+    const rpgPreset = document.createElement('button');
+    rpgPreset.type = 'button';
+    rpgPreset.className = 'menu_button';
+    rpgPreset.textContent = 'Load RPG Character Sheet & HUD';
+    rpgPreset.addEventListener('click', () => {
+        const result = service.setPanel(createRpgCharacterSheet());
+        setMessage(result.ok ? 'RPG Character Sheet & HUD loaded.' : result.errors.join(' / '), result.ok ? 'success' : 'error');
+        if (result.ok) refresh();
+    });
+    buttons.append(openButton, saveButton, validateButton, resetConfig, rpgPreset);
+    const textarea = document.createElement('textarea');
+    textarea.className = 'lpe-custom-panel-settings__json';
+    textarea.spellcheck = false;
+    textarea.setAttribute('aria-label', 'Panel definition JSON');
+    const message = document.createElement('p');
+    message.className = 'lpe-custom-panel-settings__message';
+    message.hidden = true;
+
+    function setMessage(text, level = 'info') {
+        message.textContent = text;
+        message.dataset.level = level;
+        message.hidden = !text;
+    }
+
+    function sync() {
+        const panel = service.getPanel();
+        textarea.value = JSON.stringify(panel, null, 2);
+        const debug = service.getDebugInfo();
+        const lpe = service.getLpeSnapshot();
+        status.textContent = `${lpe.present ? 'LPE detected' : 'Standalone mode'} Â· ${debug.trackerCount} trackers Â· ${debug.elementCount} controls Â· ${debug.active ? `message ${debug.active.index + 1}` : 'fallback state'}`;
+    }
+
+    saveButton.addEventListener('click', () => {
+        const result = service.setPanelJson(textarea.value);
+        if (!result.ok) {
+            setMessage(result.errors.join(' Â· '), 'error');
+            return;
+        }
+        setMessage(`Saved with ${result.warnings.length} warning(s).`, result.warnings.length ? 'warning' : 'success');
+        sync();
+        refresh();
+        toast('Custom panel saved.');
+    });
+    validateButton.addEventListener('click', () => {
+        let parsed;
+        try {
+            parsed = JSON.parse(textarea.value);
+        } catch (error) {
+            setMessage(`Invalid JSON: ${error.message}`, 'error');
+            return;
+        }
+        const result = validatePanelDefinition(parsed);
+        setMessage(result.ok ? `Valid panel${result.warnings.length ? ` Â· ${result.warnings.length} warning(s)` : ''}.` : result.errors.join(' Â· '), result.ok ? 'success' : 'error');
+    });
+    resetConfig.addEventListener('click', () => {
+        const panel = createDefaultPanel();
+        service.setPanel(panel);
+        textarea.value = JSON.stringify(panel, null, 2);
+        setMessage('Example panel loaded.', 'success');
+        sync();
+        refresh();
+    });
+
+    details.append(summary, status, buttons, textarea, message);
+    block.append(details);
+    anchor.append(block);
+    sync();
+    return { block, sync, destroy: () => block.remove() };
+}
+
+function init() {
+    const ctx = getContextSafe();
+    if (!ctx) {
+        console.warn(`${LOG_PREFIX} SillyTavern context unavailable; skipping init.`);
+        return;
+    }
+
+    const settings = getSettingsStore();
+    const initial = validatePanelDefinition(settings.panel);
+    let panel = initial.ok ? initial.panel : createDefaultPanel();
+    if (!initial.ok) {
+        settings.panel = panel;
+        try { ctx.saveSettingsDebounced?.(); } catch { /* ignore */ }
+        console.warn(`${LOG_PREFIX} invalid saved panel; loaded example:`, initial.errors);
+    }
+
+    const store = createPanelStateStore({ adapter: createAdapter(), getPanel: () => panel });
+    const service = createPanelService({
+        store,
+        getPanel: () => panel,
+        setPanel: (next) => {
+            panel = next;
+            settings.panel = next;
+            try { ctx.saveSettingsDebounced?.(); } catch { /* ignore */ }
+        },
+        getLpeSnapshot,
+    });
+
+    const ui = createPanelUi({
+        service,
+        onNotify: (message, level) => toast(message, level),
+    });
+    ui.mount();
+
+    let settingsBlock = null;
+    const refresh = () => {
+        try { ui.render(); } catch (error) { console.warn(`${LOG_PREFIX} render:`, error); }
+        try { settingsBlock?.sync(); } catch { /* ignore */ }
+    };
+    // Wait for synchronous RPG lifecycle listeners to reconcile the active swipe.
+    let refreshTimer;
+    const refreshAfterRpg = () => {
+        clearTimeout(refreshTimer);
+        refreshTimer = setTimeout(refresh, 0);
+    };
+    settingsBlock = createSettingsBlock({ service, openPanel: () => ui.open(), refresh });
+
+    const listeners = [];
+    const eventSource = ctx.eventSource;
+    const eventTypes = ctx.event_types;
+    function on(eventName, handler) {
+        if (!eventSource || !eventName || typeof eventSource.on !== 'function') return;
+        eventSource.on(eventName, handler);
+        listeners.push([eventName, handler]);
+    }
+
+    if (eventSource && eventTypes) {
+        on(eventTypes.CHAT_CHANGED, () => {
+            try { store.onChatChanged(); } catch (error) { console.warn(`${LOG_PREFIX} chat change:`, error); }
+            refreshAfterRpg();
+        });
+        on(eventTypes.MESSAGE_SWIPED, (messageId) => {
+            try { store.onMessageSwiped(messageId); } catch (error) { console.warn(`${LOG_PREFIX} swipe:`, error); }
+            refreshAfterRpg();
+        });
+        if (eventTypes.MESSAGE_SWIPE_DELETED) {
+            on(eventTypes.MESSAGE_SWIPE_DELETED, (messageId, swipeId) => {
+                try { store.onSwipeDeleted(messageId, swipeId); } catch { /* ignore */ }
+                refreshAfterRpg();
+            });
+        }
+        on(eventTypes.MESSAGE_DELETED, (messageId) => {
+            try { store.onMessageDeleted(messageId); } catch { /* ignore */ }
+            refreshAfterRpg();
+        });
+        for (const eventName of [eventTypes.MESSAGE_RECEIVED, eventTypes.MESSAGE_EDITED, eventTypes.GENERATION_ENDED, eventTypes.MESSAGE_UPDATED]) {
+            if (eventName) on(eventName, refreshAfterRpg);
+        }
+    }
+
+    const lpeEvents = ['lpe:reply-accepted', 'lpe:reply-retrying', 'vexa:reply-accepted', 'vexa:reply-retrying'];
+    for (const eventName of lpeEvents) globalThis.addEventListener(eventName, refresh);
+
+    globalThis.__lpeCustomPanelApi = {
+        version: 1,
+        getPanel: () => service.getPanel(),
+        setPanel: (next) => service.setPanel(next),
+        setPanelJson: (text) => service.setPanelJson(text),
+        validatePanel: (next) => service.validatePanel(next),
+        getState: () => service.getState(),
+        getDebugInfo: () => service.getDebugInfo(),
+        getLpeSnapshot: () => service.getLpeSnapshot(),
+        setTracker: (id, value) => service.setTracker(id, value),
+        adjustTracker: (id, delta) => service.adjustTracker(id, delta),
+        toggleElement: (id) => service.toggleElement(id),
+        adjustElement: (id, delta) => service.adjustElement(id, delta),
+        applyAction: (action) => service.applyAction(action),
+        setPhotoSource: (id, url) => service.setPhotoSource(id, url),
+        clearPhotoSource: (id) => service.clearPhotoSource(id),
+        getPhoto: (id) => service.getPhoto(id),
+        reset: () => service.reset(),
+        open: () => ui.open(),
+        close: () => ui.close(),
+        render: refresh,
+    };
+
+    globalThis.__lpeCustomPanelDispose = () => {
+        clearTimeout(refreshTimer);
+        for (const [eventName, handler] of listeners.splice(0)) {
+            try { eventSource?.removeListener?.(eventName, handler); } catch { /* ignore */ }
+        }
+        for (const eventName of lpeEvents) globalThis.removeEventListener(eventName, refresh);
+        try { settingsBlock?.destroy(); } catch { /* ignore */ }
+        try { ui.destroy(); } catch { /* ignore */ }
+        delete globalThis.__lpeCustomPanelApi;
+        delete globalThis.__lpeCustomPanelDispose;
+    };
+
+    console.log(`${LOG_PREFIX} Pass 1 loaded.`);
+}
+
+const $ = globalThis.jQuery;
+if (typeof $ === 'function') {
+    $(() => {
+        try {
+            init();
+        } catch (error) {
+            console.error(`${LOG_PREFIX} init failed:`, error);
+        }
+    });
+} else {
+    console.warn(`${LOG_PREFIX} jQuery not available; extension not initialised.`);
+}
