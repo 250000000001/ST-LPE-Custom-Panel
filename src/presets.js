@@ -49,3 +49,50 @@
         ],
     };
 }
+
+export function createCollegeStudentProfile() {
+    const fallbackSrc = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+    return {
+        id: 'college-student-profile',
+        title: 'College Student Profile',
+        subtitle: 'Coursework, campus life, and daily routines',
+        sections: [
+            {
+                id: 'student-profile',
+                title: 'Profile',
+                cards: [{
+                    id: 'student-gallery',
+                    title: 'Campus gallery',
+                    layout: 'grid',
+                    photos: [
+                        { id: 'student-portrait', label: 'Student portrait', alt: 'Student portrait', src: '/img/default-user.png', fallbackSrc, aspect: '3 / 4', placeholder: 'Portrait unavailable' },
+                        { id: 'campus-photo', label: 'Campus', alt: 'Campus grounds', src: 'https://images.unsplash.com/photo-1541339907198-e08756dedf3f?w=640', aspect: '16 / 9', placeholder: 'Campus photo unavailable' },
+                        { id: 'student-id', label: 'Student ID', alt: 'Student ID photo', src: '/img/default-user.png', fallbackSrc, aspect: '4 / 3', fit: 'contain', placeholder: 'Student ID photo unavailable' },
+                    ],
+                }],
+            },
+            {
+                id: 'student-routine',
+                title: 'Daily routine',
+                cards: [{
+                    id: 'student-stats',
+                    title: 'Coursework and wellbeing',
+                    layout: 'grid',
+                    trackers: [
+                        { id: 'student-gpa', label: 'GPA', type: 'numeric', min: 0, max: 4, step: 0.01, value: 3.4 },
+                        { id: 'student-energy', label: 'Energy', type: 'gauge', min: 0, max: 100, value: 75 },
+                        { id: 'student-budget', label: 'Weekly budget', type: 'counter', min: 0, max: 200, step: 5, value: 60 },
+                        { id: 'student-mood', label: 'Mood', type: 'status', value: 'Focused', options: ['Focused', 'Relaxed', 'Stressed'] },
+                    ],
+                    elements: [
+                        { id: 'student-study', label: 'Study session (-10 energy)', type: 'button', action: { kind: 'delta', target: 'student-energy', value: -10 } },
+                        { id: 'student-nap', label: 'Take a nap (+15 energy)', type: 'button', action: { kind: 'delta', target: 'student-energy', value: 15 } },
+                        { id: 'student-available', label: 'Available after class', type: 'toggle', value: true },
+                        { id: 'student-sessions', label: 'Study sessions', type: 'counter', min: 0, max: 20, value: 0 },
+                        { id: 'student-club', label: 'Attend club meeting', type: 'trigger', action: { kind: 'event', name: 'student-club-meeting' } },
+                    ],
+                }],
+            },
+        ],
+    };
+}

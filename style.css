@@ -656,3 +656,73 @@
         scroll-behavior: auto !important;
     }
 }
+
+.lpe-custom-panel-settings .lpe-custom-panel__studio {
+    --lpe-custom-accent: #9AD6CF;
+    --lpe-custom-secondary: #F1BE9A;
+    padding: 0.75rem;
+    border-radius: 0.5rem;
+    background: #1D1D20;
+    font-variant-numeric: tabular-nums;
+}
+
+.lpe-custom-panel-settings [hidden] {
+    display: none;
+}
+
+.lpe-custom-panel-settings button[aria-pressed="true"] {
+    border-color: #9AD6CF;
+    color: #9AD6CF;
+}
+
+.lpe-custom-panel-settings .lpe-custom-panel__studio-list,
+.lpe-custom-panel-settings .lpe-custom-panel__studio-fields {
+    display: grid;
+    gap: 0.5rem;
+    margin-block: 0.5rem;
+}
+
+.lpe-custom-panel-settings .lpe-custom-panel__studio-fields {
+    grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
+    align-items: start;
+}
+
+.lpe-custom-panel-settings .lpe-custom-panel__studio fieldset {
+    min-inline-size: 0;
+    border: 1px solid rgba(154, 214, 207, 0.25);
+    border-radius: 0.5rem;
+    padding: 0.5rem;
+}
+
+.lpe-custom-panel-settings .lpe-custom-panel__studio legend {
+    color: var(--lpe-custom-accent);
+    overflow-wrap: anywhere;
+}
+
+.lpe-custom-panel-settings .lpe-custom-panel__studio-field {
+    display: grid;
+    gap: 0.25rem;
+    min-width: 0;
+}
+
+.lpe-custom-panel-settings .lpe-custom-panel__studio-field :is(input, select, textarea):not([type="checkbox"]) {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+}
+
+.lpe-custom-panel-settings .lpe-custom-panel__studio [role="status"] {
+    color: var(--lpe-custom-secondary);
+    overflow-wrap: anywhere;
+}
+
+.lpe-custom-panel-settings .lpe-custom-panel__studio-preview {
+    max-width: 12rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .lpe-custom-panel-settings .lpe-custom-panel__studio * {
+        animation: none !important;
+        transition: none !important;
+    }
+}

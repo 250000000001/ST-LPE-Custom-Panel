@@ -104,7 +104,8 @@ function normalizeTracker(raw, fallbackId, usedIds, warnings) {
 
 function normalizeAction(raw, usedTrackerIds, usedElementIds, warnings) {
     const source = isPlainObject(raw) ? raw : {};
-    const requestedKind = String(source.kind ?? 'none').toLowerCase();
+    const requested = String(source.kind ?? 'none').toLowerCase();
+    const requestedKind = requested === 'cyclestatus' ? 'cycleStatus' : requested;
     const kind = ACTION_KINDS.has(requestedKind) ? requestedKind : 'none';
     if (requestedKind !== kind) warnings.push(`action kind "${requestedKind}" replaced with none`);
     if (kind === 'none') return { kind: 'none' };
@@ -120,7 +121,6 @@ function normalizeAction(raw, usedTrackerIds, usedElementIds, warnings) {
     const action = { kind, target };
     if (kind === 'set') action.value = source.value;
     if (kind === 'delta') action.value = toNumber(source.value, 0);
-    if (kind === 'cycleStatus') action.value = undefined;
     return action;
 }
 
@@ -164,8 +164,8 @@ function normalizeElement(raw, fallbackId, usedIds, usedTrackerIds, usedElementI
 function normalizePhoto(raw, fallbackId, usedIds, warnings) {
     const source = isPlainObject(raw) ? raw : {};
     const id = uniqueId(source.id, fallbackId, usedIds);
-    const srcResult = sanitizePhotoUrl(source.src);
-    const fallbackResult = sanitizePhotoUrl(source.fallbackSrc);
+    const srcResult = sanitizePhotoUrl(source.src === undefined ? '' : source.src);
+    const fallbackResult = sanitizePhotoUrl(source.fallbackSrc === undefined ? '' : source.fallbackSrc);
     if (!srcResult.ok) warnings.push(`photo "${id}" src rejected: ${srcResult.reason}`);
     if (!fallbackResult.ok) warnings.push(`photo "${id}" fallbackSrc rejected: ${fallbackResult.reason}`);
     return {

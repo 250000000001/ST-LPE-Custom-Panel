@@ -4,7 +4,7 @@ import { toNumber } from './util.js';
 const ROOT_CLASS = 'lpe-custom-panel';
 const HEX_COLOR_RE = /^#[0-9a-f]{3,8}$/i;
 
-function node(tag, attrs = {}, children = []) {
+export function node(tag, attrs = {}, children = []) {
     const element = document.createElement(tag);
     for (const [key, value] of Object.entries(attrs)) {
         if (value === undefined || value === null || value === false) continue;
@@ -37,6 +37,52 @@ function node(tag, attrs = {}, children = []) {
         element.append(typeof child === 'string' || typeof child === 'number' ? document.createTextNode(String(child)) : child);
     }
     return element;
+}
+
+export function renderPhotoFrame(display) {
+    const candidates = display.sources;
+    let cursor = 0;
+    const image = node('img', {
+        className: 'lpe-custom-panel__photo-img',
+        alt: display.alt,
+        loading: 'lazy',
+        decoding: 'async',
+        referrerpolicy: 'no-referrer',
+    });
+    const placeholder = node('div', {
+        className: 'lpe-custom-panel__photo-placeholder',
+        text: display.placeholder,
+        hidden: true,
+    });
+    const frame = node('div', {
+        className: 'lpe-custom-panel__photo-frame',
+        style: {
+            'aspect-ratio': display.aspectRatio,
+            '--lpe-custom-photo-fit': display.fit,
+        },
+    }, [image, placeholder]);
+
+    function fail() {
+        const next = nextPhotoSource(candidates, cursor);
+        cursor = next.index;
+        if (!next.done) {
+            image.src = next.src;
+            return;
+        }
+        image.hidden = true;
+        placeholder.hidden = false;
+    }
+
+    image.addEventListener('error', fail);
+    if (candidates.length) {
+        const first = nextPhotoSource(candidates, cursor);
+        cursor = first.index;
+        image.src = first.src;
+    } else {
+        fail();
+    }
+
+    return frame;
 }
 
 function percent(value, min, max) {
@@ -86,48 +132,7 @@ export function createPanelUi({ service, onAction, onNotify } = {}) {
 
     function renderPhoto(photo, state, disabled) {
         const display = photoDisplay(photo, state.photos[photo.id] ?? '');
-        const candidates = display.sources;
-        let cursor = 0;
-        const image = node('img', {
-            className: 'lpe-custom-panel__photo-img',
-            alt: display.alt,
-            loading: 'lazy',
-            decoding: 'async',
-            referrerpolicy: 'no-referrer',
-        });
-        const placeholder = node('div', {
-            className: 'lpe-custom-panel__photo-placeholder',
-            text: display.placeholder,
-            hidden: true,
-        });
-        const frame = node('div', {
-            className: 'lpe-custom-panel__photo-frame',
-            style: {
-                'aspect-ratio': display.aspectRatio,
-                '--lpe-custom-photo-fit': display.fit,
-            },
-        }, [image, placeholder]);
-
-        function fail() {
-            const next = nextPhotoSource(candidates, cursor);
-            cursor = next.index;
-            if (!next.done) {
-                image.src = next.src;
-                return;
-            }
-            image.hidden = true;
-            placeholder.hidden = false;
-        }
-
-        image.addEventListener('error', fail);
-        if (candidates.length) {
-            const first = nextPhotoSource(candidates, cursor);
-            cursor = first.index;
-            image.src = first.src;
-        } else {
-            fail();
-        }
-
+        const frame = renderPhotoFrame(display);
         const currentOverride = state.photos[photo.id] ?? '';
         const urlInput = node('input', {
             type: 'url',

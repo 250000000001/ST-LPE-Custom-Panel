@@ -1,6 +1,7 @@
 import { createPanelStateStore } from './src/store.js';
 import { createPanelService } from './src/panelService.js';
-import { createRpgCharacterSheet } from './src/presets.js';
+import { createCollegeStudentProfile, createRpgCharacterSheet } from './src/presets.js';
+import { renderStudio, validateStudioJson } from './src/studio.js';
 import { createPanelUi } from './src/ui.js';
 import { createDefaultPanel, validatePanelDefinition } from './src/schema.js';
 
@@ -86,30 +87,42 @@ function createSettingsBlock({ service, openPanel, refresh }) {
     openButton.className = 'menu_button';
     openButton.textContent = 'Open Custom Panel';
     openButton.addEventListener('click', openPanel);
-    const resetConfig = document.createElement('button');
-    resetConfig.type = 'button';
-    resetConfig.className = 'menu_button';
-    resetConfig.textContent = 'Load Example Panel';
-    const validateButton = document.createElement('button');
-    validateButton.type = 'button';
-    validateButton.className = 'menu_button';
-    validateButton.textContent = 'Validate JSON';
-    const saveButton = document.createElement('button');
-    saveButton.type = 'button';
-    saveButton.className = 'menu_button';
-    saveButton.textContent = 'Save JSON';
+    function button(text, click) {
+        const control = document.createElement('button');
+        control.type = 'button';
+        control.className = 'menu_button';
+        control.textContent = text;
+        control.addEventListener('click', click);
+        return control;
+    }
+
+    function loadPreset(factory) {
+        const preset = factory();
+        if (textarea.value !== savedJson && !globalThis.confirm('Replace the unsaved panel draft?')) return;
+        const result = service.setPanel(preset);
+        if (!result.ok) return showResult(result);
+        setMessage(`${preset.title} loaded.`, 'success');
+        refresh();
+    }
+
+    const builderMode = button('Visual Builder', () => switchMode(false));
+    const jsonMode = button('JSON Editor', () => switchMode(true));
+    const modes = document.createElement('div');
+    modes.className = 'lpe-custom-panel-settings__buttons';
+    modes.setAttribute('role', 'group');
+    modes.setAttribute('aria-label', 'Editor mode');
+    modes.append(builderMode, jsonMode);
+
     const buttons = document.createElement('div');
     buttons.className = 'lpe-custom-panel-settings__buttons';
-    const rpgPreset = document.createElement('button');
-    rpgPreset.type = 'button';
-    rpgPreset.className = 'menu_button';
-    rpgPreset.textContent = 'Load RPG Character Sheet & HUD';
-    rpgPreset.addEventListener('click', () => {
-        const result = service.setPanel(createRpgCharacterSheet());
-        setMessage(result.ok ? 'RPG Character Sheet & HUD loaded.' : result.errors.join(' / '), result.ok ? 'success' : 'error');
-        if (result.ok) refresh();
-    });
-    buttons.append(openButton, saveButton, validateButton, resetConfig, rpgPreset);
+    buttons.append(
+        openButton,
+        button('Save', save),
+        button('Validate', () => showResult(validateStudioJson(textarea.value))),
+        button('Load Example Panel', () => loadPreset(createDefaultPanel)),
+        button('Load RPG Character Sheet & HUD', () => loadPreset(createRpgCharacterSheet)),
+        button('Load College Student Profile', () => loadPreset(createCollegeStudentProfile)),
+    );
     const textarea = document.createElement('textarea');
     textarea.className = 'lpe-custom-panel-settings__json';
     textarea.spellcheck = false;
@@ -124,49 +137,71 @@ function createSettingsBlock({ service, openPanel, refresh }) {
         message.hidden = !text;
     }
 
-    function sync() {
-        const panel = service.getPanel();
-        textarea.value = JSON.stringify(panel, null, 2);
-        const debug = service.getDebugInfo();
-        const lpe = service.getLpeSnapshot();
-        status.textContent = `${lpe.present ? 'LPE detected' : 'Standalone mode'} Â· ${debug.trackerCount} trackers Â· ${debug.elementCount} controls Â· ${debug.active ? `message ${debug.active.index + 1}` : 'fallback state'}`;
+    message.setAttribute('role', 'status');
+    const studio = document.createElement('div');
+    studio.className = 'lpe-custom-panel__studio';
+    let savedPanel;
+    let savedJson;
+    let draft;
+    let builderJson;
+
+    function showResult(result) {
+        const messages = result.ok ? result.warnings : result.errors;
+        setMessage(messages.join(' / ') || 'Valid panel.', !result.ok ? 'error' : messages.length ? 'warning' : 'success');
     }
 
-    saveButton.addEventListener('click', () => {
-        const result = service.setPanelJson(textarea.value);
-        if (!result.ok) {
-            setMessage(result.errors.join(' Â· '), 'error');
-            return;
-        }
-        setMessage(`Saved with ${result.warnings.length} warning(s).`, result.warnings.length ? 'warning' : 'success');
-        sync();
-        refresh();
-        toast('Custom panel saved.');
-    });
-    validateButton.addEventListener('click', () => {
-        let parsed;
-        try {
-            parsed = JSON.parse(textarea.value);
-        } catch (error) {
-            setMessage(`Invalid JSON: ${error.message}`, 'error');
-            return;
-        }
-        const result = validatePanelDefinition(parsed);
-        setMessage(result.ok ? `Valid panel${result.warnings.length ? ` Â· ${result.warnings.length} warning(s)` : ''}.` : result.errors.join(' Â· '), result.ok ? 'success' : 'error');
-    });
-    resetConfig.addEventListener('click', () => {
-        const panel = createDefaultPanel();
-        service.setPanel(panel);
-        textarea.value = JSON.stringify(panel, null, 2);
-        setMessage('Example panel loaded.', 'success');
-        sync();
-        refresh();
-    });
+    function drawBuilder() {
+        renderStudio(studio, draft, (next) => {
+            builderJson = JSON.stringify(next, null, 2);
+            textarea.value = builderJson;
+            setMessage('');
+        });
+    }
 
-    details.append(summary, status, buttons, textarea, message);
+    function switchMode(useJson) {
+        if (!useJson && textarea.value !== builderJson) {
+            const result = validateStudioJson(textarea.value);
+            showResult(result);
+            if (!result.ok) return;
+            draft = result.panel;
+            builderJson = JSON.stringify(draft, null, 2);
+            textarea.value = builderJson;
+            drawBuilder();
+        }
+        textarea.hidden = !useJson;
+        studio.hidden = useJson;
+        builderMode.setAttribute('aria-pressed', String(!useJson));
+        jsonMode.setAttribute('aria-pressed', String(useJson));
+    }
+
+    function sync() {
+        const panel = service.getPanel();
+        if (panel !== savedPanel) {
+            savedPanel = panel;
+            savedJson = JSON.stringify(panel, null, 2);
+            textarea.value = builderJson = savedJson;
+            draft = JSON.parse(savedJson);
+            drawBuilder();
+        }
+        const debug = service.getDebugInfo();
+        const lpe = service.getLpeSnapshot();
+        status.textContent = `${lpe.present ? 'LPE detected' : 'Standalone mode'} / ${debug.trackerCount} trackers / ${debug.elementCount} controls / ${debug.active ? `message ${debug.active.index + 1}` : 'fallback state'}`;
+    }
+
+    function save() {
+        const result = validateStudioJson(textarea.value);
+        if (!result.ok) return showResult(result);
+        const saved = service.setPanel(result.panel);
+        if (!saved.ok) return showResult(saved);
+        setMessage(result.warnings.length ? `Saved. ${result.warnings.join(' / ')}` : 'Panel saved.', result.warnings.length ? 'warning' : 'success');
+        refresh();
+    }
+
+    details.append(summary, status, buttons, modes, message, studio, textarea);
     block.append(details);
     anchor.append(block);
     sync();
+    switchMode(false);
     return { block, sync, destroy: () => block.remove() };
 }
 
