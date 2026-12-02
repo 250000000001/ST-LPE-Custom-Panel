@@ -56,6 +56,27 @@
     animation: lpe-custom-panel-in 180ms ease-out;
 }
 
+@media (min-width: 1000px) {
+    /* Keep the docked rail reachable while its Custom Panel action is active. */
+    body:not(.lpe-rail-collapsed):has(> .lpe-custom-panel[data-lpe-rail]:not([hidden])) #lpe_rail:not([hidden], .is-off) {
+        z-index: 2147483001;
+    }
+
+    body:not(.lpe-rail-collapsed):has(#lpe_rail:not([hidden], .is-off)) > .lpe-custom-panel[data-lpe-rail] {
+        grid-template-columns: minmax(0, 1fr);
+        padding-right: calc(72px + env(safe-area-inset-right, 0px));
+    }
+
+    body.lpe-rail-docked-left:not(.lpe-rail-collapsed):has(#lpe_rail:not([hidden], .is-off)) > .lpe-custom-panel[data-lpe-rail] {
+        padding-left: calc(72px + env(safe-area-inset-left, 0px));
+        padding-right: 0;
+    }
+
+    .lpe-custom-panel[data-lpe-rail] .lpe-custom-panel__sheet {
+        max-width: 100%;
+    }
+}
+
 @keyframes lpe-custom-panel-in {
     from { opacity: 0; transform: translateX(22px); }
     to { opacity: 1; transform: translateX(0); }
@@ -553,6 +574,10 @@
 
 .lpe-custom-panel-settings {
     margin-top: 8px;
+}
+
+.lpe-custom-panel__body > .lpe-custom-panel-settings {
+    margin: 0 0 16px;
 }
 
 .lpe-custom-panel-settings__details {

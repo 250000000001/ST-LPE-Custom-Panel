@@ -9,6 +9,7 @@ import { createDefaultPanel, validatePanelDefinition } from './src/schema.js';
 const MODULE_NAME = 'lpe_custom_panel';
 const LOG_PREFIX = '[LPE-Custom-Panel]';
 const DISPLAY_TITLE = 'LPE Custom Panel';
+const RAIL_ACTION_ID = 'custom-panel';
 
 function getContextSafe() {
     try {
@@ -71,7 +72,6 @@ function getSettingsStore() {
 
 function createSettingsBlock({ service, openPanel, refresh }) {
     const anchor = document.querySelector('#extensions_settings') || document.querySelector('#extensions_settings2');
-    if (!anchor) return null;
     const block = document.createElement('div');
     block.className = 'lpe-custom-panel-settings';
     const details = document.createElement('details');
@@ -117,7 +117,6 @@ function createSettingsBlock({ service, openPanel, refresh }) {
     const buttons = document.createElement('div');
     buttons.className = 'lpe-custom-panel-settings__buttons';
     buttons.append(
-        openButton,
         button('Save', save),
         button('Validate', () => showResult(validateStudioJson(textarea.value))),
         button('Load Example Panel', () => loadPreset(createDefaultPanel)),
@@ -200,10 +199,27 @@ function createSettingsBlock({ service, openPanel, refresh }) {
 
     details.append(summary, status, buttons, modes, message, studio, textarea);
     block.append(details);
-    anchor.append(block);
     sync();
     switchMode(false);
-    return { block, sync, destroy: () => block.remove() };
+
+    function place(inPanel) {
+        title.textContent = inPanel ? 'Configure Panel' : DISPLAY_TITLE;
+        details.open = false;
+        if (inPanel) {
+            openButton.remove();
+            anchor?.append(openButton);
+        } else {
+            buttons.prepend(openButton);
+            anchor?.append(block);
+        }
+    }
+
+    function destroy() {
+        openButton.remove();
+        block.remove();
+    }
+
+    return { block, sync, place, destroy };
 }
 
 function init() {
@@ -234,24 +250,51 @@ function init() {
         getLpeSnapshot,
     });
 
+    let railAvailable = false;
+    const settingsBlock = createSettingsBlock({ service, openPanel: () => ui.open(), refresh });
     const ui = createPanelUi({
         service,
         onNotify: (message, level) => toast(message, level),
+        onOpenChange: () => globalThis.__lpeApi?.syncRailExtensions?.(),
+        getStudio: () => railAvailable ? settingsBlock.block : null,
     });
+    settingsBlock.place(false);
     ui.mount();
 
-    let settingsBlock = null;
-    const refresh = () => {
+    function refresh() {
         try { ui.render(); } catch (error) { console.warn(`${LOG_PREFIX} render:`, error); }
-        try { settingsBlock?.sync(); } catch { /* ignore */ }
+        try { settingsBlock.sync(); } catch { /* ignore */ }
+    }
+
+    const railAction = {
+        id: RAIL_ACTION_ID,
+        title: 'Custom Panel',
+        icon: 'fa-table-columns',
+        order: 20,
+        onClick: () => (ui.isOpen() ? ui.close() : ui.open()),
+        isActive: () => ui.isOpen(),
     };
+
+    function registerRailAction() {
+        const api = globalThis.__lpeApi;
+        if (typeof api?.registerRailAction !== 'function') return;
+        if (api.registerRailAction(railAction) === false) return;
+        if (!railAvailable) {
+            railAvailable = true;
+            settingsBlock.place(true);
+            refresh();
+        }
+    }
+
+    globalThis.addEventListener('lpe:rail-ready', registerRailAction);
+    registerRailAction();
+
     // Wait for synchronous RPG lifecycle listeners to reconcile the active swipe.
     let refreshTimer;
     const refreshAfterRpg = () => {
         clearTimeout(refreshTimer);
         refreshTimer = setTimeout(refresh, 0);
     };
-    settingsBlock = createSettingsBlock({ service, openPanel: () => ui.open(), refresh });
 
     const listeners = [];
     const eventSource = ctx.eventSource;
@@ -333,7 +376,9 @@ function init() {
             try { eventSource?.removeListener?.(eventName, handler); } catch { /* ignore */ }
         }
         for (const eventName of lpeEvents) globalThis.removeEventListener(eventName, refresh);
-        try { settingsBlock?.destroy(); } catch { /* ignore */ }
+        globalThis.removeEventListener('lpe:rail-ready', registerRailAction);
+        try { globalThis.__lpeApi?.unregisterRailAction?.(RAIL_ACTION_ID); } catch { /* ignore */ }
+        try { settingsBlock.destroy(); } catch { /* ignore */ }
         try { ui.destroy(); } catch { /* ignore */ }
         delete globalThis.__lpeCustomPanelApi;
         delete globalThis.__lpeCustomPanelDispose;

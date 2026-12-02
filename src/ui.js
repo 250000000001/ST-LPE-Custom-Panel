@@ -98,7 +98,7 @@ function dispatchPanelEvent(detail) {
     }
 }
 
-export function createPanelUi({ service, onAction, onNotify } = {}) {
+export function createPanelUi({ service, onAction, onNotify, onOpenChange, getStudio } = {}) {
     if (!service) throw new TypeError('createPanelUi requires a service');
     let root = null;
     let body = null;
@@ -407,7 +407,9 @@ export function createPanelUi({ service, onAction, onNotify } = {}) {
         const panel = service.getPanel();
         const state = service.getState();
         const debug = service.getDebugInfo();
+        const studio = getStudio?.();
         const previousScroll = body?.scrollTop ?? 0;
+        if (studio) root.dataset.lpeRail = 'true';
         if (HEX_COLOR_RE.test(panel.accent || '')) root.style.setProperty('--lpe-custom-accent', panel.accent);
         else root.style.removeProperty('--lpe-custom-accent');
         root.replaceChildren();
@@ -438,6 +440,7 @@ export function createPanelUi({ service, onAction, onNotify } = {}) {
                 ]),
             ]),
             node('div', { className: 'lpe-custom-panel__body' }, [
+                studio,
                 panel.sections.length
                     ? node('div', { className: 'lpe-custom-panel__sections' }, panel.sections.map((section) => renderSection(section, state)))
                     : node('p', { className: 'lpe-custom-panel__empty', text: 'No panel sections are configured.' }),
@@ -455,13 +458,17 @@ export function createPanelUi({ service, onAction, onNotify } = {}) {
     }
 
     function open() {
+        const wasOpen = isOpen();
         if (!root) mount();
         root.hidden = false;
         render();
+        if (!wasOpen) onOpenChange?.(true);
     }
 
     function close() {
-        if (root) root.hidden = true;
+        if (!isOpen()) return;
+        root.hidden = true;
+        onOpenChange?.(false);
     }
 
     function isOpen() {
