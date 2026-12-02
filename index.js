@@ -1,5 +1,6 @@
 import { createPanelStateStore } from './src/store.js';
 import { createPanelService } from './src/panelService.js';
+import { createCustomPanelV2Bridge } from './src/v2Adapter.js';
 import { createCollegeStudentProfile, createRpgCharacterSheet } from './src/presets.js';
 import { renderStudio, validateStudioJson } from './src/studio.js';
 import { createPanelUi } from './src/ui.js';
@@ -288,8 +289,22 @@ function init() {
     const lpeEvents = ['lpe:reply-accepted', 'lpe:reply-retrying', 'vexa:reply-accepted', 'vexa:reply-retrying'];
     for (const eventName of lpeEvents) globalThis.addEventListener(eventName, refresh);
 
+    let v2Bridge;
+    const v2Api = globalThis.__lpeV2Api;
+    if (v2Api?.version === 2) {
+        try {
+            v2Bridge = createCustomPanelV2Bridge({ v2Api, service, onChange: refreshAfterRpg,
+                resolveIdentity() {
+                    const chat = getContextSafe()?.chat;
+                    if (Array.isArray(chat) && chat.length) return v2Api.bindMessage?.(chat.length - 1);
+                },
+            });
+        } catch (error) { console.warn(`${LOG_PREFIX} v2 initialization failed:`, error.message); }
+    }
+
     globalThis.__lpeCustomPanelApi = {
         version: 1,
+        ...(v2Bridge ? { v2: v2Bridge } : {}),
         getPanel: () => service.getPanel(),
         setPanel: (next) => service.setPanel(next),
         setPanelJson: (text) => service.setPanelJson(text),
@@ -312,6 +327,7 @@ function init() {
     };
 
     globalThis.__lpeCustomPanelDispose = () => {
+        v2Bridge?.dispose();
         clearTimeout(refreshTimer);
         for (const [eventName, handler] of listeners.splice(0)) {
             try { eventSource?.removeListener?.(eventName, handler); } catch { /* ignore */ }
