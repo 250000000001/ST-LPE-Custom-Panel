@@ -49,11 +49,34 @@ export function renderPhotoFrame(display) {
         decoding: 'async',
         referrerpolicy: 'no-referrer',
     });
+    const crest = node('span', {
+        className: 'lpe-custom-panel__photo-crest',
+        'aria-hidden': 'true',
+    });
+    crest.innerHTML = `<svg viewBox="0 0 64 76" width="52" height="62" aria-hidden="true" focusable="false">
+        <defs>
+            <linearGradient id="lpeCpCrestGold" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#f1d796"/>
+                <stop offset="50%" stop-color="#d4af5f"/>
+                <stop offset="100%" stop-color="#8b6b28"/>
+            </linearGradient>
+            <linearGradient id="lpeCpCrestViolet" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#9f86e8" stop-opacity="0.34"/>
+                <stop offset="100%" stop-color="#151220" stop-opacity="0.94"/>
+            </linearGradient>
+        </defs>
+        <path d="M32 3 L57 12 V34 C57 52 46 65 32 72 C18 65 7 52 7 34 V12 Z" fill="url(#lpeCpCrestViolet)" stroke="url(#lpeCpCrestGold)" stroke-width="2.2"/>
+        <path d="M32 10 L50 17 V34 C50 48 42 58 32 64 C22 58 14 48 14 34 V17 Z" fill="none" stroke="url(#lpeCpCrestGold)" stroke-width="1" opacity="0.55"/>
+        <path d="M32 20 L35.8 30.2 L46 34 L35.8 37.8 L32 48 L28.2 37.8 L18 34 L28.2 30.2 Z" fill="url(#lpeCpCrestGold)"/>
+    </svg>`;
+    const placeholderText = node('span', {
+        className: 'lpe-custom-panel__photo-placeholder-text',
+        text: display.placeholder,
+    });
     const placeholder = node('div', {
         className: 'lpe-custom-panel__photo-placeholder',
-        text: display.placeholder,
         hidden: true,
-    });
+    }, [crest, placeholderText]);
     const frame = node('div', {
         className: 'lpe-custom-panel__photo-frame',
         style: {
@@ -70,6 +93,7 @@ export function renderPhotoFrame(display) {
             return;
         }
         image.hidden = true;
+        image.remove?.();
         placeholder.hidden = false;
     }
 
@@ -103,9 +127,100 @@ export function createPanelUi({ service, onAction, onNotify, onOpenChange, getSt
     let root = null;
     let body = null;
     let escapeHandler = null;
+    let globalPanelOpenHandler = null;
+    let dragPos = null;
+    let dragState = null;
+    let deferredRender = false;
 
     function notify(message, level = 'info') {
         if (typeof onNotify === 'function') onNotify(message, level);
+    }
+
+    function applySheetPosition(sheet) {
+        if (!sheet) return;
+        sheet.classList?.toggle?.('is-dragged', Boolean(dragPos));
+        if (!dragPos) return;
+        sheet.style.position = 'fixed';
+        sheet.style.left = `${dragPos.left}px`;
+        sheet.style.top = `${dragPos.top}px`;
+        sheet.style.right = 'auto';
+        sheet.style.bottom = 'auto';
+        sheet.style.margin = '0';
+    }
+
+    function resetSheetPosition(sheet) {
+        dragPos = null;
+        dragState = null;
+        if (!sheet) return;
+        sheet.classList?.remove?.('is-dragging', 'is-dragged');
+        sheet.style.position = '';
+        sheet.style.left = '';
+        sheet.style.top = '';
+        sheet.style.right = '';
+        sheet.style.bottom = '';
+        sheet.style.margin = '';
+    }
+
+    function bindHeaderDrag(header, sheet) {
+        if (!header || !sheet) return;
+        header.addEventListener('pointerdown', (event) => {
+            if (event.button !== 0 || event.isPrimary === false) return;
+            if (event.target?.closest?.('button, input, select, textarea, a, label')) return;
+            const rect = sheet.getBoundingClientRect?.();
+            if (!rect) return;
+            const vh = globalThis.window?.innerHeight || 720;
+            const measuredHeight = rect.height || sheet.offsetHeight || 520;
+            dragState = {
+                pointerId: event.pointerId,
+                startX: event.clientX,
+                startY: event.clientY,
+                origLeft: rect.left,
+                origTop: rect.top,
+                width: rect.width || sheet.offsetWidth || 640,
+                height: Math.min(measuredHeight, Math.max(240, vh - 16)),
+                moved: false,
+            };
+            header.setPointerCapture?.(event.pointerId);
+        });
+        header.addEventListener('pointermove', (event) => {
+            if (!dragState || event.pointerId !== dragState.pointerId) return;
+            const dx = event.clientX - dragState.startX;
+            const dy = event.clientY - dragState.startY;
+            if (!dragState.moved && Math.hypot(dx, dy) < 5) return;
+            dragState.moved = true;
+            sheet.classList?.add?.('is-dragging', 'is-dragged');
+            sheet.style.margin = '0';
+            sheet.style.right = 'auto';
+            sheet.style.bottom = 'auto';
+            const vw = globalThis.window?.innerWidth || 1280;
+            const vh = globalThis.window?.innerHeight || 720;
+            const curRect = sheet.getBoundingClientRect?.();
+            const curW = Math.max(sheet.offsetWidth || 0, curRect?.width || 0) || dragState.width;
+            const curH = Math.max(sheet.offsetHeight || 0, curRect?.height || 0) || dragState.height;
+            const maxLeft = Math.floor(Math.max(8, vw - curW - 8));
+            const maxTop = Math.floor(Math.max(8, vh - curH - 8));
+            dragPos = {
+                left: Math.floor(Math.max(8, Math.min(maxLeft, dragState.origLeft + dx))),
+                top: Math.floor(Math.max(8, Math.min(maxTop, dragState.origTop + dy))),
+            };
+            applySheetPosition(sheet);
+        });
+        const finishDrag = (event) => {
+            if (!dragState || (event?.pointerId !== undefined && event.pointerId !== dragState.pointerId)) return;
+            sheet.classList?.remove?.('is-dragging');
+            dragState = null;
+            if (deferredRender) {
+                deferredRender = false;
+                render();
+            }
+        };
+        header.addEventListener('pointerup', finishDrag);
+        header.addEventListener('pointercancel', finishDrag);
+        header.addEventListener('lostpointercapture', finishDrag);
+        header.addEventListener('dblclick', (event) => {
+            if (event.target?.closest?.('button, input, select, textarea, a, label')) return;
+            resetSheetPosition(sheet);
+        });
     }
 
     function lpeBadge() {
@@ -404,6 +519,10 @@ export function createPanelUi({ service, onAction, onNotify, onOpenChange, getSt
 
     function render() {
         if (!root) return;
+        if (dragState) {
+            deferredRender = true;
+            return;
+        }
         const panel = service.getPanel();
         const state = service.getState();
         const debug = service.getDebugInfo();
@@ -453,6 +572,12 @@ export function createPanelUi({ service, onAction, onNotify, onOpenChange, getSt
             ]),
         ]);
         body = sheet.querySelector('.lpe-custom-panel__body');
+        const header = sheet.querySelector('.lpe-custom-panel__header');
+        bindHeaderDrag(header, sheet);
+        applySheetPosition(sheet);
+        sheet.addEventListener('pointerdown', () => {
+            try { globalThis.__lpeApi?.bringPanelToFront?.('custom-panel'); } catch { /* ignore */ }
+        });
         root.append(node('div', { className: 'lpe-custom-panel__backdrop', on: { click: close } }), sheet);
         if (body) body.scrollTop = previousScroll;
     }
@@ -461,12 +586,17 @@ export function createPanelUi({ service, onAction, onNotify, onOpenChange, getSt
         const wasOpen = isOpen();
         if (!root) mount();
         root.hidden = false;
+        try {
+            globalThis.__lpeApi?.notifyPanelOpened?.('custom-panel');
+            globalThis.__lpeApi?.bringPanelToFront?.('custom-panel');
+        } catch { /* ignore */ }
         render();
         if (!wasOpen) onOpenChange?.(true);
     }
 
     function close() {
         if (!isOpen()) return;
+        dragState = null;
         root.hidden = true;
         onOpenChange?.(false);
     }
@@ -481,18 +611,27 @@ export function createPanelUi({ service, onAction, onNotify, onOpenChange, getSt
         escapeHandler = (event) => {
             if (event.key === 'Escape' && isOpen()) close();
         };
+        globalPanelOpenHandler = (event) => {
+            const openedId = String(event?.detail?.id || '').trim();
+            if (openedId && openedId !== 'custom-panel' && isOpen()) close();
+        };
         document.body.append(root);
         document.addEventListener('keydown', escapeHandler);
+        globalThis.addEventListener?.('lpe:panel-open', globalPanelOpenHandler);
         render();
     }
 
     function destroy() {
         if (escapeHandler) document.removeEventListener('keydown', escapeHandler);
+        if (globalPanelOpenHandler) globalThis.removeEventListener?.('lpe:panel-open', globalPanelOpenHandler);
         escapeHandler = null;
+        globalPanelOpenHandler = null;
+        dragPos = null;
+        dragState = null;
         root?.remove();
         root = null;
         body = null;
     }
 
-    return { mount, open, close, render, destroy, isOpen };
+    return { mount, open, close, render, destroy, isOpen, getElement: () => root };
 }

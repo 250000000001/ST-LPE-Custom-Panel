@@ -88,6 +88,18 @@ function createSettingsBlock({ service, openPanel, refresh }) {
     openButton.className = 'menu_button';
     openButton.textContent = 'Open Custom Panel';
     openButton.addEventListener('click', openPanel);
+    const extBar = document.createElement('div');
+    extBar.id = 'lpe_cp_ext_bar';
+    extBar.className = 'lpe-cp-ext-bar';
+    const extMeta = document.createElement('div');
+    extMeta.className = 'lpe-cp-ext-bar__meta';
+    const extCrest = document.createElement('span');
+    extCrest.className = 'lpe-cp-ext-bar__crest';
+    extCrest.textContent = '✦';
+    const extTitle = document.createElement('span');
+    extTitle.className = 'lpe-cp-ext-bar__title';
+    extTitle.textContent = 'Custom Panel';
+    extMeta.append(extCrest, extTitle);
     function button(text, click) {
         const control = document.createElement('button');
         control.type = 'button';
@@ -207,8 +219,11 @@ function createSettingsBlock({ service, openPanel, refresh }) {
         details.open = false;
         if (inPanel) {
             openButton.remove();
-            anchor?.append(openButton);
+            block.remove();
+            extBar.append(extMeta, openButton);
+            anchor?.append(extBar);
         } else {
+            extBar.remove();
             buttons.prepend(openButton);
             anchor?.append(block);
         }
@@ -216,6 +231,7 @@ function createSettingsBlock({ service, openPanel, refresh }) {
 
     function destroy() {
         openButton.remove();
+        extBar.remove();
         block.remove();
     }
 
@@ -251,6 +267,7 @@ function init() {
     });
 
     let railAvailable = false;
+    let panelRegistered = false;
     const settingsBlock = createSettingsBlock({ service, openPanel: () => ui.open(), refresh });
     const ui = createPanelUi({
         service,
@@ -260,6 +277,18 @@ function init() {
     });
     settingsBlock.place(false);
     ui.mount();
+
+    function registerPanelBridge() {
+        const api = globalThis.__lpeApi;
+        if (panelRegistered || typeof api?.registerPanel !== 'function') return;
+        if (api.registerPanel({
+            id: 'custom-panel',
+            close: () => ui.close(),
+            getElement: () => ui.getElement?.() ?? null,
+        }) !== false) {
+            panelRegistered = true;
+        }
+    }
 
     function refresh() {
         try { ui.render(); } catch (error) { console.warn(`${LOG_PREFIX} render:`, error); }
@@ -278,6 +307,7 @@ function init() {
     function registerRailAction() {
         const api = globalThis.__lpeApi;
         if (typeof api?.registerRailAction !== 'function') return;
+        registerPanelBridge();
         if (api.registerRailAction(railAction) === false) return;
         if (!railAvailable) {
             railAvailable = true;
@@ -287,6 +317,8 @@ function init() {
     }
 
     globalThis.addEventListener('lpe:rail-ready', registerRailAction);
+    globalThis.addEventListener('lpe:control-center-ready', registerPanelBridge);
+    registerPanelBridge();
     registerRailAction();
 
     // Wait for synchronous RPG lifecycle listeners to reconcile the active swipe.
@@ -377,6 +409,8 @@ function init() {
         }
         for (const eventName of lpeEvents) globalThis.removeEventListener(eventName, refresh);
         globalThis.removeEventListener('lpe:rail-ready', registerRailAction);
+        globalThis.removeEventListener('lpe:control-center-ready', registerPanelBridge);
+        try { globalThis.__lpeApi?.unregisterPanel?.('custom-panel'); } catch { /* ignore */ }
         try { globalThis.__lpeApi?.unregisterRailAction?.(RAIL_ACTION_ID); } catch { /* ignore */ }
         try { settingsBlock.destroy(); } catch { /* ignore */ }
         try { ui.destroy(); } catch { /* ignore */ }

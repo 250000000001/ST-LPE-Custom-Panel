@@ -190,3 +190,68 @@ test('onOpenChange receives the current open state after the panel visibility ch
     ui.destroy();
     assert.deepEqual(changes, [[true, true], [false, false]]);
 });
+
+test('renderPhotoFrame removes broken img and displays ornate crest placeholder, and sheet supports mutual exclusion and drag', async (t) => {
+    const { renderPhotoFrame } = await import('../src/ui.js');
+    const calls = [];
+    const registered = new Map();
+    const api = {
+        registerRailAction: () => true,
+        unregisterRailAction: () => true,
+        syncRailExtensions: () => {},
+        registerPanel: (spec) => { registered.set(spec.id, spec); return true; },
+        unregisterPanel: (id) => registered.delete(id),
+        notifyPanelOpened: (id) => calls.push(['notify', id]),
+        bringPanelToFront: (id) => calls.push(['front', id]),
+    };
+    const { document, settings } = installBrowser(t, api);
+
+    // Missing photo detaches img cleanly so 0 broken imgs exist
+    const frame = renderPhotoFrame({
+        sources: [],
+        alt: 'Missing portrait',
+        aspectRatio: '3 / 4',
+        fit: 'cover',
+        placeholder: 'No portrait available',
+    });
+    assert.equal(frame.querySelector('.lpe-custom-panel__photo-img'), null);
+    const placeholder = frame.querySelector('.lpe-custom-panel__photo-placeholder');
+    assert.equal(placeholder.hidden, false);
+    assert.ok(placeholder.querySelector('.lpe-custom-panel__photo-crest'));
+
+    // Full extension integrates registerPanel, compact bar, drag & lpe:panel-open
+    await import('../index.js?test=rail-drag-and-excl');
+    assert.ok(registered.has('custom-panel'));
+    assert.ok(settings.querySelector('#lpe_cp_ext_bar'));
+    globalThis.__lpeCustomPanelApi.open();
+    assert.ok(calls.some(([k, v]) => k === 'notify' && v === 'custom-panel'));
+    const sheet = document.querySelector('.lpe-custom-panel__sheet');
+    const header = sheet.querySelector('.lpe-custom-panel__header');
+    sheet.getBoundingClientRect = () => ({ left: 260, top: 0, width: 640, height: 600 });
+    let draggedLeft = '';
+    let draggedTop = '';
+    const origSetProp = sheet.style.setProperty;
+    sheet.style = new Proxy({}, {
+        set(_obj, prop, val) {
+            if (prop === 'left') draggedLeft = val;
+            if (prop === 'top') draggedTop = val;
+            return true;
+        },
+        get(_obj, prop) {
+            if (prop === 'left') return draggedLeft;
+            if (prop === 'top') return draggedTop;
+            return origSetProp;
+        },
+    });
+    header.dispatchEvent(Object.assign(new Event('pointerdown'), { button: 0, pointerId: 1, clientX: 300, clientY: 20 }));
+    header.dispatchEvent(Object.assign(new Event('pointermove'), { pointerId: 1, clientX: 360, clientY: 80 }));
+    assert.equal(draggedLeft, '320px');
+    assert.equal(draggedTop, '60px');
+    header.dispatchEvent(Object.assign(new Event('pointerup'), { pointerId: 1 }));
+    header.dispatchEvent(new Event('dblclick'));
+    assert.equal(draggedLeft, '');
+    assert.equal(draggedTop, '');
+
+    globalThis.dispatchEvent(new CustomEvent('lpe:panel-open', { detail: { id: 'rpg' } }));
+    assert.equal(document.querySelector('.lpe-custom-panel').hidden, true);
+});
