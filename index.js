@@ -1,5 +1,6 @@
 import { createPanelStateStore } from './src/store.js';
 import { createPanelService } from './src/panelService.js';
+import { createCustomPanelV2Bridge } from './src/v2Adapter.js';
 import { createCollegeStudentProfile, createRpgCharacterSheet } from './src/presets.js';
 import { renderStudio, validateStudioJson } from './src/studio.js';
 import { createPanelUi } from './src/ui.js';
@@ -8,6 +9,7 @@ import { createDefaultPanel, validatePanelDefinition } from './src/schema.js';
 const MODULE_NAME = 'lpe_custom_panel';
 const LOG_PREFIX = '[LPE-Custom-Panel]';
 const DISPLAY_TITLE = 'LPE Custom Panel';
+const RAIL_ACTION_ID = 'custom-panel';
 
 function getContextSafe() {
     try {
@@ -70,7 +72,6 @@ function getSettingsStore() {
 
 function createSettingsBlock({ service, openPanel, refresh }) {
     const anchor = document.querySelector('#extensions_settings') || document.querySelector('#extensions_settings2');
-    if (!anchor) return null;
     const block = document.createElement('div');
     block.className = 'lpe-custom-panel-settings';
     const details = document.createElement('details');
@@ -87,6 +88,18 @@ function createSettingsBlock({ service, openPanel, refresh }) {
     openButton.className = 'menu_button';
     openButton.textContent = 'Open Custom Panel';
     openButton.addEventListener('click', openPanel);
+    const extBar = document.createElement('div');
+    extBar.id = 'lpe_cp_ext_bar';
+    extBar.className = 'lpe-cp-ext-bar';
+    const extMeta = document.createElement('div');
+    extMeta.className = 'lpe-cp-ext-bar__meta';
+    const extCrest = document.createElement('span');
+    extCrest.className = 'lpe-cp-ext-bar__crest';
+    extCrest.textContent = '✦';
+    const extTitle = document.createElement('span');
+    extTitle.className = 'lpe-cp-ext-bar__title';
+    extTitle.textContent = 'Custom Panel';
+    extMeta.append(extCrest, extTitle);
     function button(text, click) {
         const control = document.createElement('button');
         control.type = 'button';
@@ -116,7 +129,6 @@ function createSettingsBlock({ service, openPanel, refresh }) {
     const buttons = document.createElement('div');
     buttons.className = 'lpe-custom-panel-settings__buttons';
     buttons.append(
-        openButton,
         button('Save', save),
         button('Validate', () => showResult(validateStudioJson(textarea.value))),
         button('Load Example Panel', () => loadPreset(createDefaultPanel)),
@@ -199,10 +211,31 @@ function createSettingsBlock({ service, openPanel, refresh }) {
 
     details.append(summary, status, buttons, modes, message, studio, textarea);
     block.append(details);
-    anchor.append(block);
     sync();
     switchMode(false);
-    return { block, sync, destroy: () => block.remove() };
+
+    function place(inPanel) {
+        title.textContent = inPanel ? 'Configure Panel' : DISPLAY_TITLE;
+        details.open = false;
+        if (inPanel) {
+            openButton.remove();
+            block.remove();
+            extBar.append(extMeta, openButton);
+            anchor?.append(extBar);
+        } else {
+            extBar.remove();
+            buttons.prepend(openButton);
+            anchor?.append(block);
+        }
+    }
+
+    function destroy() {
+        openButton.remove();
+        extBar.remove();
+        block.remove();
+    }
+
+    return { block, sync, place, destroy };
 }
 
 function init() {
@@ -233,24 +266,67 @@ function init() {
         getLpeSnapshot,
     });
 
+    let railAvailable = false;
+    let panelRegistered = false;
+    const settingsBlock = createSettingsBlock({ service, openPanel: () => ui.open(), refresh });
     const ui = createPanelUi({
         service,
         onNotify: (message, level) => toast(message, level),
+        onOpenChange: () => globalThis.__lpeApi?.syncRailExtensions?.(),
+        getStudio: () => railAvailable ? settingsBlock.block : null,
     });
+    settingsBlock.place(false);
     ui.mount();
 
-    let settingsBlock = null;
-    const refresh = () => {
+    function registerPanelBridge() {
+        const api = globalThis.__lpeApi;
+        if (panelRegistered || typeof api?.registerPanel !== 'function') return;
+        if (api.registerPanel({
+            id: 'custom-panel',
+            close: () => ui.close(),
+            getElement: () => ui.getElement?.() ?? null,
+        }) !== false) {
+            panelRegistered = true;
+        }
+    }
+
+    function refresh() {
         try { ui.render(); } catch (error) { console.warn(`${LOG_PREFIX} render:`, error); }
-        try { settingsBlock?.sync(); } catch { /* ignore */ }
+        try { settingsBlock.sync(); } catch { /* ignore */ }
+    }
+
+    const railAction = {
+        id: RAIL_ACTION_ID,
+        title: 'Custom Panel',
+        icon: 'fa-table-columns',
+        order: 20,
+        onClick: () => (ui.isOpen() ? ui.close() : ui.open()),
+        isActive: () => ui.isOpen(),
     };
+
+    function registerRailAction() {
+        const api = globalThis.__lpeApi;
+        if (typeof api?.registerRailAction !== 'function') return;
+        registerPanelBridge();
+        if (api.registerRailAction(railAction) === false) return;
+        if (!railAvailable) {
+            railAvailable = true;
+            settingsBlock.place(true);
+            refresh();
+        }
+    }
+
+    globalThis.addEventListener('lpe:rail-ready', registerRailAction);
+    globalThis.addEventListener('lpe:control-center-ready', registerPanelBridge);
+    registerPanelBridge();
+    registerRailAction();
+
     // Wait for synchronous RPG lifecycle listeners to reconcile the active swipe.
     let refreshTimer;
     const refreshAfterRpg = () => {
         clearTimeout(refreshTimer);
         refreshTimer = setTimeout(refresh, 0);
     };
-    settingsBlock = createSettingsBlock({ service, openPanel: () => ui.open(), refresh });
 
     const listeners = [];
     const eventSource = ctx.eventSource;
@@ -288,8 +364,22 @@ function init() {
     const lpeEvents = ['lpe:reply-accepted', 'lpe:reply-retrying', 'vexa:reply-accepted', 'vexa:reply-retrying'];
     for (const eventName of lpeEvents) globalThis.addEventListener(eventName, refresh);
 
+    let v2Bridge;
+    const v2Api = globalThis.__lpeV2Api;
+    if (v2Api?.version === 2) {
+        try {
+            v2Bridge = createCustomPanelV2Bridge({ v2Api, service, onChange: refreshAfterRpg,
+                resolveIdentity() {
+                    const chat = getContextSafe()?.chat;
+                    if (Array.isArray(chat) && chat.length) return v2Api.bindMessage?.(chat.length - 1);
+                },
+            });
+        } catch (error) { console.warn(`${LOG_PREFIX} v2 initialization failed:`, error.message); }
+    }
+
     globalThis.__lpeCustomPanelApi = {
         version: 1,
+        ...(v2Bridge ? { v2: v2Bridge } : {}),
         getPanel: () => service.getPanel(),
         setPanel: (next) => service.setPanel(next),
         setPanelJson: (text) => service.setPanelJson(text),
@@ -312,12 +402,17 @@ function init() {
     };
 
     globalThis.__lpeCustomPanelDispose = () => {
+        v2Bridge?.dispose();
         clearTimeout(refreshTimer);
         for (const [eventName, handler] of listeners.splice(0)) {
             try { eventSource?.removeListener?.(eventName, handler); } catch { /* ignore */ }
         }
         for (const eventName of lpeEvents) globalThis.removeEventListener(eventName, refresh);
-        try { settingsBlock?.destroy(); } catch { /* ignore */ }
+        globalThis.removeEventListener('lpe:rail-ready', registerRailAction);
+        globalThis.removeEventListener('lpe:control-center-ready', registerPanelBridge);
+        try { globalThis.__lpeApi?.unregisterPanel?.('custom-panel'); } catch { /* ignore */ }
+        try { globalThis.__lpeApi?.unregisterRailAction?.(RAIL_ACTION_ID); } catch { /* ignore */ }
+        try { settingsBlock.destroy(); } catch { /* ignore */ }
         try { ui.destroy(); } catch { /* ignore */ }
         delete globalThis.__lpeCustomPanelApi;
         delete globalThis.__lpeCustomPanelDispose;
